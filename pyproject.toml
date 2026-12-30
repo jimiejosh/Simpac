@@ -1,0 +1,60 @@
+[build-system]
+requires = ["setuptools>=68.0,<82.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "simpac"
+version = "0.2.0"
+description = "Zero-dependency, single-file AI-native database and anti-poisoning causal memory ledger: SQL, JSON documents, content-synced FTS5, taint-aware rollback, optional local ONNX vectors, and stdio MCP."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.10"
+keywords = [
+    "database",
+    "ai-memory",
+    "agent-memory",
+    "sqlite",
+    "fts5",
+    "vector-database",
+    "mcp",
+    "causal-lineage",
+    "anti-poisoning",
+]
+# Zero mandatory third-party dependencies: core runs anywhere Python 3.10+ runs.
+dependencies = []
+
+[project.optional-dependencies]
+semantic = [
+    "numpy>=1.26.0,<3.0.0",
+    "fastembed>=0.3.0,<1.0.0",
+]
+server = [
+    "fastapi>=0.111.0,<1.0.0",
+    "uvicorn>=0.30.0,<1.0.0",
+    "pydantic>=2.7.0,<3.0.0",
+]
+all = [
+    "numpy>=1.26.0,<3.0.0",
+    "fastembed>=0.3.0,<1.0.0",
+    "fastapi>=0.111.0,<1.0.0",
+    "uvicorn>=0.30.0,<1.0.0",
+    "pydantic>=2.7.0,<3.0.0",
+]
+dev = [
+    "pytest>=8.0.0,<10.0.0",
+    "httpx>=0.27.0,<1.0.0",
+    "fastapi>=0.111.0,<1.0.0",
+    "uvicorn>=0.30.0,<1.0.0",
+    "pydantic>=2.7.0,<3.0.0",
+]
+
+[project.scripts]
+simpac = "simpac.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/jimiejosh/Simpac"
+Repository = "https://github.com/jimiejosh/Simpac"
+Issues = "https://github.com/jimiejosh/Simpac/issues"
+
+[tool.setuptools.packages.find]
+include = ["simpac*"]

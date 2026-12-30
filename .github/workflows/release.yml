@@ -1,0 +1,129 @@
+name: Cross-OS Release & PyPI Publish
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  id-token: write
+
+jobs:
+  build-python-dist:
+    name: Build Pure-Python Wheel & Zero-Dep Verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build sdist and pure-Python wheel
+        run: |
+          python -m pip install --upgrade pip build twine
+          python -m build
+          twine check dist/*
+          ls -lh dist/
+
+      - name: Verify zero-dependency install in fresh venv
+        run: |
+          python -m venv /tmp/zero-dep-venv
+          /tmp/zero-dep-venv/bin/pip install dist/*.whl
+          /tmp/zero-dep-venv/bin/simpac --no-onnx stats :memory:
+          /tmp/zero-dep-venv/bin/python -c "from simpac import Simpac; db = Simpac(':memory:'); w = db.commit_verified('zero-dep ok'); assert db.recall('zero-dep').items[0].id == w.id; db.close()"
+
+      - name: Run full test suite
+        run: |
+          python -m pip install -e ".[dev]"
+          pytest -v
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: python-dist
+          path: dist/*
+
+  build-standalone-binaries:
+    name: Build Standalone Binary (${{ matrix.asset_name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            asset_name: simpac-linux-x64
+            ext: ""
+          - os: macos-latest
+            asset_name: simpac-macos-arm64
+            ext: ""
+          - os: windows-latest
+            asset_name: simpac-windows-x64.exe
+            ext: ".exe"
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install PyInstaller & Simpac zero-dep core
+        run: |
+          python -m pip install --upgrade pip pyinstaller
+          python -m pip install --no-deps .
+
+      - name: Compile single-file native executable
+        run: |
+          pyinstaller --onefile --clean --name simpac simpac/entry.py
+
+      - name: Smoke test compiled executable (zero Python required)
+        shell: bash
+        run: |
+          BIN="dist/simpac${{ matrix.ext }}"
+          chmod +x "$BIN" || true
+          "$BIN" --no-onnx stats :memory:
+          printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}\n{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}\n' | "$BIN" --no-onnx mcp :memory:
+          mkdir -p release-bins
+          cp "$BIN" "release-bins/${{ matrix.asset_name }}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bin-${{ matrix.asset_name }}
+          path: release-bins/${{ matrix.asset_name }}
+
+  publish-github-release:
+    name: Publish GitHub Release & SHA-256 Checksums
+    needs: [build-python-dist, build-standalone-binaries]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        run: |
+          cd artifacts
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: artifacts/*
+
+  publish-pypi:
+    name: Publish Pure-Python Wheel to PyPI (OIDC Trusted Publisher)
+    needs: [build-python-dist]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    environment: pypi
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: python-dist
+          path: dist/
+
+      - name: Publish to PyPI via Trusted Publishing
+        uses: pypa/gh-action-pypi-publish@release/v1
