@@ -233,6 +233,19 @@ simpac review brain.simpac
 simpac mcp brain.simpac
 ```
 
+Drop straight into **Claude Desktop** or **Cursor** (`mcpServers` config):
+
+```json
+{
+  "mcpServers": {
+    "simpac": {
+      "command": "simpac",
+      "args": ["mcp", "/path/to/brain.simpac"]
+    }
+  }
+}
+```
+
 Exposes strictly 4 channel-enforced tools over NDJSON JSON-RPC 2.0 with OS `fd 1` stdout isolation:
 * `memory_recall` (scoped, token-budgeted recall; auto-tracks session read-set)
 * `memory_record` (hard-locked to `trust="unverified"`, `source_channel="mcp"`)
