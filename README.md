@@ -28,20 +28,42 @@ Traditional databases match exact strings. Flat vector databases and black-box A
 
 ## Quickstart
 
-### Install
+### Install (Python / PyPI)
 
 ```bash
-# Zero-dependency core (pure stdlib + sqlite3)
-pip install -e .
+# Zero-dependency core (56 KB pure stdlib + sqlite3)
+pip install simpac
 
 # Optional local offline ONNX semantic embeddings
-pip install -e ".[semantic]"
+pip install "simpac[semantic]"
 
 # Optional hardened HTTP API server
-pip install -e ".[server]"
+pip install "simpac[server]"
 
-# Everything + dev test suite
-pip install -e ".[all,dev]"
+# Everything
+pip install "simpac[all]"
+```
+
+### Standalone Cross-OS Binaries (Zero Python Required)
+
+Download directly from [GitHub Releases](https://github.com/jimiejosh/Simpac/releases/latest) (SHA-256 checksums included in `SHA256SUMS.txt`):
+
+**Linux (x64):**
+```bash
+curl -fsSL https://github.com/jimiejosh/Simpac/releases/latest/download/simpac-linux-x64 -o simpac && chmod +x simpac
+./simpac shell brain.simpac
+```
+
+**macOS (Apple Silicon):**
+```bash
+curl -fsSL https://github.com/jimiejosh/Simpac/releases/latest/download/simpac-macos-arm64 -o simpac && chmod +x simpac
+./simpac shell brain.simpac
+```
+
+**Windows (PowerShell):**
+```powershell
+Invoke-WebRequest -Uri "https://github.com/jimiejosh/Simpac/releases/latest/download/simpac-windows-x64.exe" -OutFile "simpac.exe"
+.\simpac.exe shell brain.simpac
 ```
 
 ### Anti-Poisoning Causal Memory & Surgical Rollback
