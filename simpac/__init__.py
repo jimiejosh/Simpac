@@ -11,16 +11,18 @@ from .engine import (
     AskResponse,
     RecallItem,
     RecallResult,
+    RefreshReport,
     RetractReport,
     SearchHit,
     Simpac,
     SimpacSession,
     StaleItem,
+    SyncReport,
     TaintReport,
     WriteResult,
 )
 
-__version__ = "0.2.1"
+__version__ = "0.2.2"
 
 __all__ = [
     "Simpac",
@@ -38,5 +40,7 @@ __all__ = [
     "RecallItem",
     "RecallResult",
     "StaleItem",
+    "SyncReport",
+    "RefreshReport",
     "__version__",
 ]

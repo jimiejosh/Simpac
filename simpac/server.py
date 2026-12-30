@@ -207,7 +207,7 @@ def create_app(
     app = FastAPI(
         title="Simpac Database API",
         description="Hardened single-file AI-native database & causal memory ledger API.",
-        version="0.2.1",
+        version="0.2.2",
         docs_url="/docs" if enable_docs else None,
         redoc_url="/redoc" if enable_docs else None,
         openapi_url="/openapi.json" if enable_docs else None,

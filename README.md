@@ -124,6 +124,8 @@ Launch the interactive shell anytime with `simpac shell demo.simpac` (type `HELP
 | **`TAINT`** | `TAINT <record_id>` | Runs SQLite `WITH RECURSIVE` to map every downstream memory derived from `<record_id>`. |
 | **`RETRACT`** | `RETRACT <record_id> quarantine` | Surgically retracts a bad memory and quarantines **only** unsupported tainted descendants. |
 | **`STALE`** | `STALE` | Re-hashes file-anchored memories (`source_ref`) to flag code/config drift. |
+| **`SYNC`** | `SYNC ./docs docs` | Idempotently chunks and syncs Markdown/text files with SHA-256 deduplication. |
+| **`REFRESH-STALE`** | `REFRESH-STALE` | Re-syncs modified anchored files and retracts orphaned missing files in one command. |
 | **`INSERT`** | `INSERT users {"name":"Ada","score":98}` | MongoDB-style JSON document insert into any collection. |
 | **`FIND`** | `FIND users {"score":{"$gte":90}}` | MongoDB-style query (`$eq`, `$ne`, `$gt`, `$gte`, `$lt`, `$lte`, `$in`, `$contains`). |
 | **`SEARCH`** | `SEARCH api port` | Hybrid search combining Content-Synced FTS5 (BM25), vectors, and graph neighbors. |
@@ -186,6 +188,26 @@ with Simpac("app.simpac") as db:
     # Ask in plain English directly from stored data
     reply = db.ask("How do I fix a slow laptop?")
     print(reply.answer)
+
+    # First-class Python inspection & Markdown sync parity with CLI
+    sync_rep = db.sync_path("./docs", scope="docs")       # Idempotent SHA-256 Markdown sync
+    stale_items = db.stale()                              # Dict-like StaleItem list
+    refresh_rep = db.refresh_stale()                      # Re-sync modified, retract missing
+    print(db.status())                                    # Records, trust, conflicts, stale count
+    print(db.stats())                                     # Full telemetry & active modes
+```
+
+### CLI Workflows: Markdown Sync, Staleness Refresh & Human Review
+
+```bash
+# Sync a Markdown folder idempotently (zero duplicate chunks on re-run)
+simpac sync brain.simpac ./docs --scope docs
+
+# Re-sync modified files & retract missing ones automatically
+simpac refresh-stale brain.simpac
+
+# Interactive human triage for unverified, conflicted, or stale memories ([v]erify / [q]uarantine / [r]etract / [s]kip)
+simpac review brain.simpac
 ```
 
 ---

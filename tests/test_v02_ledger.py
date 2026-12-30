@@ -335,3 +335,131 @@ def test_real_onnx_semantic_recall_integration():
         assert len(rcl.items) >= 1
         assert "refund" in rcl.items[0].content.lower()
         assert all("standup" not in i.content.lower() for i in rcl.items)
+
+
+# ----------------------------------------------------------------------
+# v0.2.2 Dogfood Review Upgrades
+# ----------------------------------------------------------------------
+
+def test_v022_no_false_positive_contradictions_on_events_docs_or_same_source_ref():
+    with Simpac(":memory:", config=_cfg()) as db:
+        # Events & documents with differing numbers/dates must NOT spam conflicts
+        e1 = db.commit_verified("2026-11-22: Deployed build 101 to staging.", scope="hist", kind="event")
+        e2 = db.commit_verified("2026-11-22: Deployed build 102 to staging.", scope="hist", kind="event")
+        assert e1.conflicts == []
+        assert e2.conflicts == []
+
+        d1 = db.commit_verified("Section 1: Server runs on port 8080 in dev.", scope="docs", kind="document")
+        d2 = db.commit_verified("Section 2: Server runs on port 9090 in staging.", scope="docs", kind="document")
+        assert d1.conflicts == []
+        assert d2.conflicts == []
+
+        # Two assertive facts from the SAME source_ref must NOT flag each other by default
+        f1 = db.commit_verified("Worker pool size is 4.", scope="cfg", kind="fact", source_ref="app.md")
+        f2 = db.commit_verified("Worker pool size is 8.", scope="cfg", kind="fact", source_ref="app.md")
+        assert f1.conflicts == []
+        assert f2.conflicts == []
+
+        # Two assertive facts from DIFFERENT sources STILL catch real conflicts
+        f3 = db.record_agent("Worker pool size is 16.", scope="cfg", kind="fact")
+        assert len(f3.conflicts) >= 1
+
+
+def test_v022_recall_min_score_and_exclude_scopes_including_mcp():
+    with Simpac(":memory:", config=_cfg()) as db:
+        r_personal = db.commit_verified("jimiejosh personal website lives at jimiejosh.dev.", scope="personal")
+        r_corp = db.commit_verified("Company holding website redesign uses vanilla HTML5.", scope="corp")
+
+        # Exclude unrelated scope cleanly
+        rcl = db.recall("jimiejosh website", exclude_scopes=["corp"])
+        ids = [i.id for i in rcl.items]
+        assert r_personal.id in ids
+        assert r_corp.id not in ids
+
+        # min_score cutoff drops weak tail matches via MCP too
+        srv = SimpacMCPServer(db)
+        resp = srv.handle_message({
+            "jsonrpc": "2.0",
+            "id": 10,
+            "method": "tools/call",
+            "params": {
+                "name": "memory_recall",
+                "arguments": {
+                    "query": "jimiejosh website",
+                    "exclude_scopes": ["corp"],
+                    "min_score": 0.25,
+                },
+            },
+        })
+        assert resp["result"]["isError"] is False
+        data = json.loads(resp["result"]["content"][0]["text"])
+        assert all(i["scope"] != "corp" for i in data["items"])
+        assert all(i["score"] >= 0.25 for i in data["items"])
+
+
+def test_v022_sync_path_idempotent_and_refresh_stale(tmp_path: Path):
+    docs_dir = tmp_path / "docs"
+    docs_dir.mkdir()
+    f_a = docs_dir / "guide.md"
+    f_b = docs_dir / "notes.md"
+    f_a.write_text("# Setup\nRun pip install simpac.\n\n## Ports\nDefault port is 7420.\n", encoding="utf-8")
+    f_b.write_text("# Changelog\nRelease 0.2.2 adds simpac sync.\n", encoding="utf-8")
+
+    with Simpac(":memory:", config=_cfg()) as db:
+        # 1. Initial sync
+        rep1 = db.sync_path(docs_dir, scope="docs")
+        assert rep1.files_scanned == 2
+        assert rep1.files_synced == 2
+        assert rep1.files_skipped == 0
+        assert rep1.chunks_written >= 2
+        assert db.stats()["conflicts"] == 0
+
+        # 2. Idempotent re-sync skips unchanged files cleanly
+        rep2 = db.sync_path(docs_dir, scope="docs")
+        assert rep2.files_synced == 0
+        assert rep2.files_skipped == 2
+        assert rep2.chunks_written == 0
+
+        # 3. Modify f_a and delete f_b -> stale() catches both (and supports dict-like access)
+        f_a.write_text("# Setup\nRun pip install simpac.\n\n## Ports\nDefault port is 8080.\n", encoding="utf-8")
+        f_b.unlink()
+        stale = db.stale(scope="docs")
+        reasons = {item["reason"] for item in stale}
+        assert reasons == {"file_modified", "file_missing"}
+
+        # 4. refresh_stale() updates modified and retracts missing automatically
+        ref = db.refresh_stale(scope="docs")
+        assert ref.files_refreshed == 1
+        assert ref.files_missing_retracted == 1
+        assert db.stale(scope="docs") == []
+        assert "8080" in db.ask("What is the default port?", scope="docs").answer
+
+
+def test_v022_interactive_review_triage_and_python_api_parity():
+    from simpac.cli import run_review
+
+    with Simpac(":memory:", config=_cfg()) as db:
+        a1 = db.record_agent("Verify this helpful fact.", scope="ops")
+        a2 = db.record_agent("Quarantine this dubious claim.", scope="ops")
+        a3 = db.record_agent("Retract this hallucination.", scope="ops")
+
+        # Python API parity: stats(), status(), stale(), dict-like results
+        st = db.stats()
+        assert st["records"] == 3
+        status = db.status(scope="ops")
+        assert status["records"] == 3
+        assert status["stale_count"] == 0
+        assert a1["trust"] == "unverified"
+        assert a1.get("scope") == "ops"
+
+        # Interactive review loop: [v]erify, [q]uarantine, [r]etract
+        answers = iter(["v", "q", "r"])
+        lines = []
+        summary = run_review(db, scope="ops", input_fn=lambda _p: next(answers), output_fn=lines.append)
+        assert summary == {"verified": 1, "quarantined": 1, "retracted": 1, "skipped": 0}
+
+        # Check resulting states (queue order is newest-first by updated_at)
+        statuses = sorted(db.get(rid)["status"] for rid in (a1.id, a2.id, a3.id))
+        trusts = sorted(db.get(rid)["trust"] for rid in (a1.id, a2.id, a3.id))
+        assert statuses == ["active", "quarantined", "retracted"]
+        assert trusts == ["quarantined", "retracted", "verified"]

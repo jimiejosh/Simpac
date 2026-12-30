@@ -21,6 +21,8 @@ Simpac v0.2 Interactive Shell Commands:
   TAINT <record_id>                  Trace causal descendants with selective preservation
   RETRACT <record_id> [quarantine|deactivate|none]  Surgically retract poisoned branch
   STALE                              Detect active memories whose anchored files changed
+  SYNC <path> [scope]                Idempotently sync Markdown/text file or folder into Simpac
+  REFRESH-STALE [scope]              Re-sync modified anchored files and retract missing ones
   ASK <prompt>                       Ask in plain English; Simpac replies from stored data
   REMEMBER <text>                    Store a fact/memory into `memories`
   INSERT <collection> <json|text>    Insert a JSON document or text into a collection
@@ -108,6 +110,24 @@ def _run_shell_line(db: Simpac, line: str, session: Any = None) -> bool:
     if upper == "STALE":
         items = [s.to_dict() for s in db.check_stale()]
         print(json.dumps(items, indent=2, ensure_ascii=False))
+        return True
+
+    if upper.startswith("SYNC "):
+        parts = raw.split()
+        if len(parts) < 2:
+            print("Usage: SYNC <path> [scope]")
+            return True
+        target_path = parts[1]
+        sc = parts[2] if len(parts) >= 3 else "docs"
+        rep = db.sync_path(target_path, scope=sc)
+        print(json.dumps(rep.to_dict(), indent=2, ensure_ascii=False))
+        return True
+
+    if upper == "REFRESH-STALE" or upper.startswith("REFRESH-STALE "):
+        parts = raw.split()
+        sc = parts[1] if len(parts) >= 2 else None
+        rep = db.refresh_stale(scope=sc)
+        print(json.dumps(rep.to_dict(), indent=2, ensure_ascii=False))
         return True
 
     if upper == "LOG" or upper.startswith("LOG "):
@@ -223,8 +243,78 @@ def _run_shell_line(db: Simpac, line: str, session: Any = None) -> bool:
     return True
 
 
+def run_review(
+    db: Simpac,
+    *,
+    scope: str | None = None,
+    input_fn: Any = input,
+    output_fn: Any = print,
+) -> Dict[str, int]:
+    """Interactive human-in-the-loop triage for unverified, conflicted, and stale memories."""
+    queue = db.review_queue(scope=scope, limit=100)
+    summary = {"verified": 0, "quarantined": 0, "retracted": 0, "skipped": 0}
+    if not queue:
+        output_fn("Nothing to review: no unverified, conflicted, or stale memories found.")
+        return summary
+
+    total = len(queue)
+    output_fn(f"Simpac Review Queue: {total} item(s) to triage.\n")
+    for idx, item in enumerate(queue, start=1):
+        reasons = ", ".join(item["reasons"])
+        output_fn(
+            f"[{idx}/{total}] id={item['id'][:8]} | scope={item['scope']} | "
+            f"kind={item['kind']} | trust={item['trust']} | flags={reasons}"
+        )
+        if item.get("source_ref"):
+            output_fn(f"  source_ref: {item['source_ref']}")
+        if item.get("conflicts"):
+            output_fn(f"  conflicts:  {', '.join(c[:8] for c in item['conflicts'])}")
+        output_fn(f"  content:    {item['content'][:300]}")
+
+        while True:
+            try:
+                choice = str(input_fn("  Action [v]erify / [q]uarantine / [r]etract / [s]kip / [x]exit: ")).strip().lower()
+            except (EOFError, KeyboardInterrupt):
+                choice = "x"
+
+            if choice in ("v", "verify"):
+                db.promote(item["id"], actor="human")
+                summary["verified"] += 1
+                output_fn("  -> Verified.\n")
+                break
+            if choice in ("q", "quarantine"):
+                db.quarantine(item["id"], reason="Human review quarantine", actor="human")
+                summary["quarantined"] += 1
+                output_fn("  -> Quarantined.\n")
+                break
+            if choice in ("r", "retract"):
+                rep = db.retract(
+                    item["id"],
+                    cascade="quarantine",
+                    reason="Human review retraction",
+                    actor="human",
+                )
+                summary["retracted"] += 1
+                output_fn(
+                    f"  -> Retracted (quarantined {len(rep.quarantined_ids)} descendant(s), "
+                    f"preserved {len(rep.preserved_ids)}).\n"
+                )
+                break
+            if choice in ("s", "skip", ""):
+                summary["skipped"] += 1
+                output_fn("  -> Skipped.\n")
+                break
+            if choice in ("x", "exit", "quit"):
+                output_fn(f"Review ended early: {json.dumps(summary)}")
+                return summary
+            output_fn("  Please enter v, q, r, s, or x.")
+
+    output_fn(f"Review complete: {json.dumps(summary)}")
+    return summary
+
+
 def run_shell(db_path: str, config: SimpacConfig) -> None:
-    print(f"Simpac v0.2.1: opening '{db_path}' (type HELP for commands, EXIT to quit)")
+    print(f"Simpac v0.2.2: opening '{db_path}' (type HELP for commands, EXIT to quit)")
     with Simpac(db_path, config=config) as db, db.session() as sess:
         print(f"Embedding backend: {db.embedder.backend} | Session: {sess.session_id}")
         while True:
@@ -292,6 +382,22 @@ def main(argv: list[str] | None = None) -> int:
     p_stale = sub.add_parser("stale", help="Check file-anchored memories for staleness.")
     p_stale.add_argument("db", help="Path to .simpac file.")
     p_stale.add_argument("--scope", default=None)
+
+    p_sync = sub.add_parser("sync", help="Idempotently sync a Markdown/text file or directory into Simpac.")
+    p_sync.add_argument("db", help="Path to .simpac file.")
+    p_sync.add_argument("path", help="File or directory path to sync.")
+    p_sync.add_argument("--scope", default="docs", help="Scope namespace (default: docs).")
+    p_sync.add_argument("--kind", default="document", help="Memory kind (default: document).")
+    p_sync.add_argument("--chunk-chars", type=int, default=1200, help="Max characters per chunk (default: 1200).")
+
+    p_refresh = sub.add_parser("refresh-stale", help="Re-sync modified anchored files and retract missing ones.")
+    p_refresh.add_argument("db", help="Path to .simpac file.")
+    p_refresh.add_argument("--scope", default=None)
+    p_refresh.add_argument("--chunk-chars", type=int, default=1200)
+
+    p_review = sub.add_parser("review", help="Interactive triage for unverified, conflicted, and stale memories.")
+    p_review.add_argument("db", help="Path to .simpac file.")
+    p_review.add_argument("--scope", default=None)
 
     p_md = sub.add_parser("export-md", help="Export a one-way Markdown audit report.")
     p_md.add_argument("db", help="Path to .simpac file.")
@@ -389,6 +495,28 @@ def main(argv: list[str] | None = None) -> int:
         with Simpac(args.db, config=config) as db:
             items = [s.to_dict() for s in db.check_stale(scope=args.scope)]
             print(json.dumps(items, indent=2, ensure_ascii=False))
+        return 0
+
+    if args.command == "sync":
+        with Simpac(args.db, config=config) as db:
+            rep = db.sync_path(
+                args.path,
+                scope=args.scope,
+                kind=args.kind,
+                chunk_chars=args.chunk_chars,
+            )
+            print(json.dumps(rep.to_dict(), indent=2, ensure_ascii=False))
+        return 0
+
+    if args.command == "refresh-stale":
+        with Simpac(args.db, config=config) as db:
+            rep = db.refresh_stale(scope=args.scope, chunk_chars=args.chunk_chars)
+            print(json.dumps(rep.to_dict(), indent=2, ensure_ascii=False))
+        return 0
+
+    if args.command == "review":
+        with Simpac(args.db, config=config) as db:
+            run_review(db, scope=args.scope)
         return 0
 
     if args.command == "export-md":

@@ -25,6 +25,16 @@ MCP_TOOLS: List[Dict[str, Any]] = [
             "properties": {
                 "query": {"type": "string", "description": "Search query or topic."},
                 "scope": {"type": "string", "description": "Optional scope namespace."},
+                "exclude_scopes": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Optional list of scopes to exclude from recall.",
+                },
+                "min_score": {
+                    "type": "number",
+                    "description": "Minimum relevance score cutoff in [0, 1] to prevent low-signal tail noise (default 0.05).",
+                    "default": 0.05,
+                },
                 "budget_tokens": {
                     "type": "integer",
                     "description": "Approximate token budget (default 1200).",
@@ -168,7 +178,7 @@ class SimpacMCPServer:
                 {
                     "protocolVersion": negotiated,
                     "capabilities": {"tools": {}},
-                    "serverInfo": {"name": "simpac", "version": "0.2.1"},
+                    "serverInfo": {"name": "simpac", "version": "0.2.2"},
                 },
             )
 
@@ -198,8 +208,10 @@ class SimpacMCPServer:
                 res = self.session.recall(
                     query,
                     scope=args.get("scope"),
+                    exclude_scopes=args.get("exclude_scopes"),
                     budget_tokens=int(args.get("budget_tokens", 1200)),
                     top_k=int(args.get("top_k", 8)),
+                    min_score=float(args.get("min_score", 0.05)),
                     include_unverified=bool(args.get("include_unverified", True)),
                 )
                 return self._tool_ok(req_id, res.to_dict())

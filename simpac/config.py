@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 from enum import Enum
-from typing import Callable, Optional
+from typing import Callable, Optional, Tuple
 from urllib.parse import urlsplit, urlunsplit
 
 
@@ -83,6 +83,8 @@ class SimpacConfig:
     # Contradiction detection settings (zero-LLM write-time check)
     detect_contradictions: bool = True
     contradiction_overlap_threshold: float = 0.35
+    contradiction_kinds: Tuple[str, ...] = ("fact", "rule", "constraint", "preference")
+    contradict_same_source_ref: bool = False
 
     # Memory decay settings (active only when memory_decay=True)
     decay_half_life_hours: float = 168.0
@@ -122,6 +124,8 @@ class SimpacConfig:
             "graph_max_links_per_record": self.graph_max_links_per_record,
             "graph_expansion_hops": self.graph_expansion_hops,
             "detect_contradictions": self.detect_contradictions,
+            "contradiction_kinds": list(self.contradiction_kinds),
+            "contradict_same_source_ref": self.contradict_same_source_ref,
             "decay_half_life_hours": self.decay_half_life_hours,
             "decay_access_boost": self.decay_access_boost,
             "decay_prune_threshold": self.decay_prune_threshold,

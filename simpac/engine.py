@@ -6,6 +6,7 @@ import hashlib
 import json
 import logging
 import math
+import os
 import re
 import threading
 import time
@@ -108,8 +109,30 @@ def _approx_tokens(text: str) -> int:
 # Public Result Dataclasses
 # ----------------------------------------------------------------------
 
+class _DictLikeMixin:
+    """Allow dataclass results to be accessed both as attributes (`x.id`) and dicts (`x['id']`, `x.get(...)`)."""
+
+    def to_dict(self) -> Dict[str, Any]:
+        raise NotImplementedError
+
+    def __getitem__(self, key: str) -> Any:
+        return self.to_dict()[key]
+
+    def get(self, key: str, default: Any = None) -> Any:
+        return self.to_dict().get(key, default)
+
+    def keys(self):
+        return self.to_dict().keys()
+
+    def items(self):
+        return self.to_dict().items()
+
+    def __iter__(self):
+        return iter(self.to_dict())
+
+
 @dataclass
-class SearchHit:
+class SearchHit(_DictLikeMixin):
     """A single ranked result returned by Simpac hybrid search."""
 
     id: str
@@ -181,7 +204,7 @@ class AskResponse:
 
 
 @dataclass
-class WriteResult:
+class WriteResult(_DictLikeMixin):
     """Structured result from `commit_verified()` or `record_agent()`."""
 
     id: str
@@ -247,7 +270,7 @@ class RetractReport:
 
 
 @dataclass
-class RecallItem:
+class RecallItem(_DictLikeMixin):
     """A budget-packed memory item returned by `recall()`."""
 
     id: str
@@ -303,7 +326,7 @@ class RecallResult:
 
 
 @dataclass
-class StaleItem:
+class StaleItem(_DictLikeMixin):
     """A memory anchored to a file whose SHA-256 hash changed or vanished."""
 
     id: str
@@ -324,6 +347,104 @@ class StaleItem:
             "current_hash": self.current_hash,
             "reason": self.reason,
         }
+
+
+@dataclass
+class SyncReport(_DictLikeMixin):
+    """Summary of an idempotent `sync_path()` operation."""
+
+    path: str
+    scope: str
+    files_scanned: int
+    files_synced: int
+    files_skipped: int
+    chunks_written: int
+    chunks_replaced: int
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "path": self.path,
+            "scope": self.scope,
+            "files_scanned": self.files_scanned,
+            "files_synced": self.files_synced,
+            "files_skipped": self.files_skipped,
+            "chunks_written": self.chunks_written,
+            "chunks_replaced": self.chunks_replaced,
+        }
+
+
+@dataclass
+class RefreshReport(_DictLikeMixin):
+    """Summary of a `refresh_stale()` operation."""
+
+    files_refreshed: int
+    files_missing_retracted: int
+    chunks_written: int
+    records_retracted: int
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "files_refreshed": self.files_refreshed,
+            "files_missing_retracted": self.files_missing_retracted,
+            "chunks_written": self.chunks_written,
+            "records_retracted": self.records_retracted,
+        }
+
+
+def _chunk_markdown_text(text: str, max_chars: int = 1200) -> List[Tuple[str, str]]:
+    """Split Markdown or plain text into heading-aware chunks [(heading, chunk_text)]."""
+    cleaned = (text or "").replace("\r\n", "\n").strip()
+    if not cleaned:
+        return []
+    safe_max = max(200, int(max_chars))
+
+    # Split into heading sections first
+    sections: List[Tuple[str, str]] = []
+    cur_heading = ""
+    cur_lines: List[str] = []
+    for line in cleaned.split("\n"):
+        if re.match(r"^#{1,6}\s+\S", line):
+            if cur_lines:
+                body = "\n".join(cur_lines).strip()
+                if body:
+                    sections.append((cur_heading, body))
+            cur_heading = line.lstrip("#").strip()
+            cur_lines = [line]
+        else:
+            cur_lines.append(line)
+    if cur_lines:
+        body = "\n".join(cur_lines).strip()
+        if body:
+            sections.append((cur_heading, body))
+
+    chunks: List[Tuple[str, str]] = []
+    for heading, body in sections:
+        if len(body) <= safe_max:
+            chunks.append((heading, body))
+            continue
+        # Sub-split oversized section by paragraphs
+        paras = [p.strip() for p in re.split(r"\n\s*\n", body) if p.strip()]
+        buf = ""
+        for p in paras:
+            if len(p) > safe_max:
+                if buf:
+                    chunks.append((heading, buf))
+                    buf = ""
+                for i in range(0, len(p), safe_max):
+                    piece = p[i : i + safe_max].strip()
+                    if piece:
+                        chunks.append((heading, piece))
+                continue
+            if not buf:
+                buf = p
+            elif len(buf) + 2 + len(p) <= safe_max:
+                buf = f"{buf}\n\n{p}"
+            else:
+                chunks.append((heading, buf))
+                buf = p
+        if buf:
+            chunks.append((heading, buf))
+    return chunks
 
 
 class SimpacSession:
@@ -736,7 +857,9 @@ class Simpac:
             created_at=created_at,
         )
 
-        conflicts = self._detect_and_link_contradictions(rid, text, scope=scope)
+        conflicts = self._detect_and_link_contradictions(
+            rid, text, scope=scope, kind=kind, source_ref=source_ref
+        )
         self.storage.log_event(
             "commit_verified",
             record_id=rid,
@@ -810,7 +933,9 @@ class Simpac:
         if parents:
             self.storage.add_lineage_edges(rid, parents, session_id=session_id or "")
 
-        conflicts = self._detect_and_link_contradictions(rid, text, scope=scope)
+        conflicts = self._detect_and_link_contradictions(
+            rid, text, scope=scope, kind=kind, source_ref=source_ref
+        )
         self.storage.log_event(
             "record_agent",
             record_id=rid,
@@ -847,6 +972,26 @@ class Simpac:
         )
         if ok:
             self.storage.log_event("promote", record_id=record_id, actor=actor)
+        return ok
+
+    def quarantine(self, record_id: str, *, reason: str = "", actor: str = "human") -> bool:
+        """Move a record into quarantine (excluded from default recall without deleting audit history)."""
+        validate_record_id(record_id)
+        rec = self.storage.get_record(record_id)
+        if not rec or rec["status"] == RecordStatus.RETRACTED.value:
+            return False
+        ok = self.storage.update_record_state(
+            record_id,
+            trust=TrustLevel.QUARANTINED.value,
+            status=RecordStatus.QUARANTINED.value,
+        )
+        if ok:
+            self.storage.log_event(
+                "quarantine",
+                record_id=record_id,
+                actor=actor,
+                payload={"reason": reason[:500]},
+            )
         return ok
 
     def supersede(
@@ -1061,8 +1206,13 @@ class Simpac:
         text: str,
         *,
         scope: str,
+        kind: str = "fact",
+        source_ref: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         if not self.config.detect_contradictions or not text:
+            return []
+        allowed_kinds = set(self.config.contradiction_kinds)
+        if kind not in allowed_kinds:
             return []
 
         fts_hits = self.storage.fts_search(
@@ -1082,6 +1232,14 @@ class Simpac:
         for cid in cand_ids:
             other = cands.get(cid)
             if not other:
+                continue
+            if other.get("kind") not in allowed_kinds:
+                continue
+            if (
+                not self.config.contradict_same_source_ref
+                and source_ref
+                and other.get("source_ref") == source_ref
+            ):
                 continue
             verdict = _analyze_contradiction(
                 text, other["content"], self.config.contradiction_overlap_threshold
@@ -1149,6 +1307,239 @@ class Simpac:
                 )
         return stale
 
+    def stale(self, *, scope: Optional[str] = None) -> List[StaleItem]:
+        """Alias for `check_stale()` matching the CLI `simpac stale` command."""
+        return self.check_stale(scope=scope)
+
+    def stats(self) -> Dict[str, Any]:
+        """Return database telemetry and active modes (matches `simpac stats`)."""
+        return self._cmd_stats(expose_full_path=True)
+
+    def status(self, *, scope: Optional[str] = None) -> Dict[str, Any]:
+        """Return ledger health summary including stale count (matches MCP `memory_status`)."""
+        st = self._cmd_stats(expose_full_path=True)
+        stale_items = self.check_stale(scope=scope)
+        return {
+            "schema_version": st["schema_version"],
+            "path": st["path"],
+            "records": st["records"],
+            "by_status": st["by_status"],
+            "by_trust": st["by_trust"],
+            "lineage_edges": st["lineage_edges"],
+            "conflicts": st["conflicts"],
+            "pending_vectors": st["pending_vectors"],
+            "embedding_backend": st["embedding_backend"],
+            "stale_count": len(stale_items),
+            "stale_items": [s.to_dict() for s in stale_items[:20]],
+        }
+
+    def sync_path(
+        self,
+        path: str | Path,
+        *,
+        scope: str = "docs",
+        kind: str = "document",
+        chunk_chars: int = 1200,
+        tags: Optional[Sequence[str]] = None,
+        extensions: Sequence[str] = (".md", ".markdown", ".txt"),
+        collection: str = "memories",
+    ) -> SyncReport:
+        """Idempotently ingest or update a file or directory of Markdown/text files with SHA-256 deduplication."""
+        validate_scope_name(scope)
+        target = Path(path).expanduser().resolve()
+        if not target.exists():
+            raise FileNotFoundError(f"Path does not exist: {target}")
+
+        ext_set = {e.lower() for e in extensions}
+        skip_dirs = {".git", ".venv", "venv", "node_modules", "__pycache__", ".pytest_cache", "dist", "build"}
+        files: List[Path] = []
+        if target.is_file():
+            files = [target]
+        else:
+            for root_dir, dirnames, filenames in os.walk(target):
+                dirnames[:] = sorted(d for d in dirnames if d not in skip_dirs and not d.startswith("."))
+                for fname in sorted(filenames):
+                    fp = Path(root_dir) / fname
+                    if fp.suffix.lower() in ext_set:
+                        files.append(fp)
+
+        existing_anchored = self.storage.list_records(
+            scope=scope,
+            statuses=(RecordStatus.ACTIVE.value,),
+            has_source_ref=True,
+            limit=5000,
+        )
+        by_ref: Dict[str, List[Dict[str, Any]]] = {}
+        for rec in existing_anchored:
+            ref = rec.get("source_ref")
+            if ref:
+                by_ref.setdefault(ref, []).append(rec)
+
+        files_synced = 0
+        files_skipped = 0
+        chunks_written = 0
+        chunks_replaced = 0
+        base_tags = list(tags) if tags else []
+
+        for fp in files:
+            ref_str = str(fp)
+            cur_hash = _sha256_file(fp)
+            if cur_hash is None:
+                continue
+
+            prev = by_ref.get(ref_str, [])
+            if prev and all(r.get("source_hash") == cur_hash for r in prev):
+                files_skipped += 1
+                continue
+
+            try:
+                raw_text = fp.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+
+            chunks = _chunk_markdown_text(raw_text, max_chars=chunk_chars)
+            if not chunks:
+                files_skipped += 1
+                continue
+
+            # Replace outdated chunks cleanly without losing audit history
+            for old_rec in prev:
+                self.storage.update_record_state(
+                    old_rec["id"],
+                    status=RecordStatus.SUPERSEDED.value,
+                )
+                chunks_replaced += 1
+
+            file_tags = list(dict.fromkeys(base_tags + [fp.stem]))
+            for idx, (heading, body) in enumerate(chunks):
+                self.commit_verified(
+                    body,
+                    scope=scope,
+                    kind=kind,
+                    metadata={"file": fp.name, "heading": heading, "chunk_index": idx},
+                    tags=file_tags,
+                    source_channel="app",
+                    source_ref=ref_str,
+                    source_hash=cur_hash,
+                    collection=collection,
+                )
+                chunks_written += 1
+            files_synced += 1
+
+        return SyncReport(
+            path=str(target),
+            scope=scope,
+            files_scanned=len(files),
+            files_synced=files_synced,
+            files_skipped=files_skipped,
+            chunks_written=chunks_written,
+            chunks_replaced=chunks_replaced,
+        )
+
+    def refresh_stale(
+        self,
+        *,
+        scope: Optional[str] = None,
+        chunk_chars: int = 1200,
+    ) -> RefreshReport:
+        """Re-sync modified anchored files and retract memories whose anchored files vanished."""
+        stale_items = self.check_stale(scope=scope)
+        if not stale_items:
+            return RefreshReport(0, 0, 0, 0)
+
+        modified_groups: Dict[Tuple[str, str], List[StaleItem]] = {}
+        missing_items: List[StaleItem] = []
+
+        for item in stale_items:
+            if item.reason == "file_modified":
+                modified_groups.setdefault((item.source_ref, item.scope), []).append(item)
+            else:
+                missing_items.append(item)
+
+        files_refreshed = 0
+        chunks_written = 0
+        records_retracted = 0
+
+        for (ref, sc), group in modified_groups.items():
+            sample = self.storage.get_record(group[0].id)
+            kind = sample["kind"] if sample else "document"
+            collection = sample["collection"] if sample else "memories"
+            rep = self.sync_path(
+                ref,
+                scope=sc,
+                kind=kind,
+                chunk_chars=chunk_chars,
+                collection=collection,
+            )
+            files_refreshed += rep.files_synced
+            chunks_written += rep.chunks_written
+            records_retracted += rep.chunks_replaced
+
+        missing_refs: Set[str] = set()
+        for item in missing_items:
+            self.retract(
+                item.id,
+                cascade="none",
+                reason="Anchored source_ref file is missing",
+                actor="app",
+            )
+            records_retracted += 1
+            missing_refs.add(item.source_ref)
+
+        return RefreshReport(
+            files_refreshed=files_refreshed,
+            files_missing_retracted=len(missing_refs),
+            chunks_written=chunks_written,
+            records_retracted=records_retracted,
+        )
+
+    def review_queue(
+        self,
+        *,
+        scope: Optional[str] = None,
+        limit: int = 50,
+    ) -> List[Dict[str, Any]]:
+        """Collect active records needing human triage: unverified, conflicted, or stale."""
+        if scope is not None:
+            validate_scope_name(scope)
+
+        stale_map = {s.id: s for s in self.check_stale(scope=scope)}
+        active_recs = self.storage.list_records(
+            scope=scope,
+            statuses=(RecordStatus.ACTIVE.value,),
+            limit=500,
+        )
+        queue: List[Dict[str, Any]] = []
+        for rec in active_recs:
+            reasons: List[str] = []
+            if rec["trust"] == TrustLevel.UNVERIFIED.value:
+                reasons.append("unverified")
+            conflict_edges = self.storage.get_neighbors(
+                rec["id"], relation="possible_contradiction", limit=5
+            )
+            if conflict_edges:
+                reasons.append("has_conflicts")
+            if rec["id"] in stale_map:
+                reasons.append(f"stale:{stale_map[rec['id']].reason}")
+            if not reasons:
+                continue
+            queue.append(
+                {
+                    "id": rec["id"],
+                    "scope": rec["scope"],
+                    "kind": rec["kind"],
+                    "trust": rec["trust"],
+                    "source_channel": rec["source_channel"],
+                    "source_ref": rec["source_ref"],
+                    "content": rec["content"],
+                    "reasons": reasons,
+                    "conflicts": [e["id"] for e in conflict_edges],
+                }
+            )
+            if len(queue) >= limit:
+                break
+        return queue
+
     # ------------------------------------------------------------------
     # Scoped, Token-Budgeted Recall for AI Agents
     # ------------------------------------------------------------------
@@ -1158,11 +1549,13 @@ class Simpac:
         query: str,
         *,
         scope: Optional[str] = None,
+        exclude_scopes: Optional[Sequence[str]] = None,
         collection: Optional[str] = None,
         include_unverified: bool = True,
         include_quarantined: bool = False,
         budget_tokens: int = 1200,
         top_k: int = 10,
+        min_score: float = 0.05,
         session_id: Optional[str] = None,
         semantics: Optional[bool] = None,
         fuzzy_recall: Optional[bool] = None,
@@ -1172,6 +1565,11 @@ class Simpac:
         """Scoped, trust-aware, token-budgeted recall for AI agents."""
         if scope is not None:
             validate_scope_name(scope)
+        excluded_set: Set[str] = set()
+        if exclude_scopes:
+            for sc in exclude_scopes:
+                excluded_set.add(validate_scope_name(sc))
+
         statuses = [RecordStatus.ACTIVE.value]
         if include_quarantined:
             statuses.append(RecordStatus.QUARANTINED.value)
@@ -1181,16 +1579,20 @@ class Simpac:
             collection=collection,
             scope=scope,
             statuses=tuple(statuses),
-            top_k=max(top_k, 12),
+            top_k=max(top_k * 2, 16),
+            min_score=min_score,
             semantics=semantics,
             fuzzy_recall=fuzzy_recall,
             memory_decay=memory_decay,
             auto_graph=auto_graph,
         )
 
-        # Trust filtering & slight verified preference tie-break
         filtered: List[SearchHit] = []
         for h in hits:
+            if h.score < min_score:
+                continue
+            if excluded_set and h.scope in excluded_set:
+                continue
             if not include_unverified and h.trust != TrustLevel.VERIFIED.value:
                 continue
             filtered.append(h)
