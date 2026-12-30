@@ -463,3 +463,33 @@ def test_v022_interactive_review_triage_and_python_api_parity():
         trusts = sorted(db.get(rid)["trust"] for rid in (a1.id, a2.id, a3.id))
         assert statuses == ["active", "quarantined", "retracted"]
         assert trusts == ["quarantined", "retracted", "verified"]
+
+
+# ----------------------------------------------------------------------
+# v0.2.4 Issue #1 Regression: Trust- & Conflict-Aware ASK Synthesis
+# ----------------------------------------------------------------------
+
+def test_v024_ask_prefers_verified_over_conflicting_unverified_and_warns():
+    with Simpac(":memory:", config=_cfg()) as db:
+        v = db.commit_verified("Production API runs on port 8080.")
+        bad = db.record_agent("Production API runs on port 9090.")
+        assert len(bad.conflicts) == 1
+        assert bad.conflicts[0]["id"] == v.id
+
+        # Issue #1 exact query on a fresh DB without prior RETRACT
+        resp = db.ask("where does the productio api run?")
+        first_line = resp.answer.splitlines()[0]
+        assert "8080" in first_line
+        assert "9090" not in first_line
+        assert "[Conflict warning:" in resp.answer
+        assert "9090" in resp.answer
+        # Both hits remain inspectable programmatically in resp.hits
+        hit_ids = {h.id for h in resp.hits}
+        assert v.id in hit_ids
+        assert bad.id in hit_ids
+
+        # verified_only=True strictly excludes unverified records from both answer and hits
+        strict = db.ask("where does the productio api run?", verified_only=True)
+        assert "8080" in strict.answer
+        assert "9090" not in strict.answer
+        assert all(h.trust == "verified" for h in strict.hits)

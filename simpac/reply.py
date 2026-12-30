@@ -117,6 +117,7 @@ def _extract_best_sentences(
     seen: set[str] = set()
 
     for idx, hit in enumerate(hits, start=1):
+        source_idx = int(hit.get("_source_index", idx))
         english_text = _content_to_english(
             hit.get("content", ""),
             hit.get("data", {}),
@@ -139,7 +140,7 @@ def _extract_best_sentences(
                 {
                     "sentence": sent if sent.endswith((".", "!", "?")) else f"{sent}.",
                     "score": sent_score,
-                    "source_index": idx,
+                    "source_index": source_idx,
                     "collection": hit.get("collection", "records"),
                     "via_graph": bool(hit.get("via_graph", False)),
                 }
@@ -161,11 +162,52 @@ class EnglishReplySynthesizer:
     def __init__(self, config: SimpacConfig) -> None:
         self.config = config
 
+    @staticmethod
+    def _partition_conflicting_hits(
+        hits: List[Dict[str, Any]],
+        *,
+        prefer_verified_on_conflict: bool = True,
+    ) -> tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+        """Separate conflicting unverified records when an active verified hit is present."""
+        indexed: List[Dict[str, Any]] = []
+        for idx, h in enumerate(hits, start=1):
+            item = dict(h)
+            item["_source_index"] = idx
+            indexed.append(item)
+
+        if not prefer_verified_on_conflict:
+            return indexed, []
+
+        verified_ids = {h.get("id") for h in indexed if h.get("trust") == "verified" and h.get("id")}
+        if not verified_ids:
+            return indexed, []
+
+        verified_conflict_targets: set[str] = set()
+        for h in indexed:
+            if h.get("trust") == "verified":
+                for cid in h.get("conflicts") or []:
+                    verified_conflict_targets.add(cid)
+
+        primary: List[Dict[str, Any]] = []
+        excluded: List[Dict[str, Any]] = []
+        for h in indexed:
+            hid = h.get("id")
+            if h.get("trust") != "verified":
+                hit_conflicts = set(h.get("conflicts") or [])
+                if (hit_conflicts & verified_ids) or (hid and hid in verified_conflict_targets):
+                    excluded.append(h)
+                    continue
+            primary.append(h)
+
+        return (primary if primary else indexed), excluded
+
     def synthesize(
         self,
         prompt: str,
         hits: List[Dict[str, Any]],
         mode: Optional[ReplyMode] = None,
+        *,
+        prefer_verified_on_conflict: bool = True,
     ) -> str:
         active_mode = mode or self.config.reply_mode
 
@@ -182,24 +224,55 @@ class EnglishReplySynthesizer:
                     h.get("content", ""), h.get("data", {}), h.get("collection", "records")
                 )
                 via = " [linked via graph]" if h.get("via_graph") else ""
-                lines.append(f"[{idx}] ({h['collection']}, score={h['score']:.2f}{via}) {snippet}")
+                trust = h.get("trust", "verified")
+                lines.append(
+                    f"[{idx}] ({h['collection']}, trust={trust}, score={h['score']:.2f}{via}) {snippet}"
+                )
             return "\n".join(lines)
 
+        primary_hits, excluded_conflicts = self._partition_conflicting_hits(
+            hits, prefer_verified_on_conflict=prefer_verified_on_conflict
+        )
+
         if active_mode == ReplyMode.ENGLISH_LLM:
-            context = self._build_llm_context(hits)
+            context = self._build_llm_context(primary_hits)
             llm_answer = self._call_llm(prompt, context)
             if llm_answer:
-                return _sanitize_text(llm_answer, 8000)
+                answer = _sanitize_text(llm_answer, 8000)
+                return self._append_conflict_note(answer, excluded_conflicts)
 
-        return self._extractive_english(prompt, hits)
+        return self._extractive_english(prompt, primary_hits, excluded_conflicts)
 
-    def _extractive_english(self, prompt: str, hits: List[Dict[str, Any]]) -> str:
+    @staticmethod
+    def _append_conflict_note(answer: str, excluded_conflicts: List[Dict[str, Any]]) -> str:
+        if not excluded_conflicts:
+            return answer
+        snippets = []
+        for h in excluded_conflicts[:3]:
+            idx = h.get("_source_index", "?")
+            text = _sanitize_text(h.get("content", ""), 140)
+            snippets.append(f'[{idx}] "{text}"')
+        count = len(excluded_conflicts)
+        noun = "record contradicts" if count == 1 else "records contradict"
+        return (
+            f"{answer}\n\n"
+            f"[Conflict warning: {count} unverified {noun} this answer and was excluded: "
+            f"{', '.join(snippets)} (use RETRACT or `simpac review` to resolve).]"
+        )
+
+    def _extractive_english(
+        self,
+        prompt: str,
+        hits: List[Dict[str, Any]],
+        excluded_conflicts: Optional[List[Dict[str, Any]]] = None,
+    ) -> str:
         selected = _extract_best_sentences(prompt, hits, max_sentences=4)
         if not selected:
             first = hits[0]
-            return _content_to_english(
+            base = _content_to_english(
                 first.get("content", ""), first.get("data", {}), first.get("collection", "records")
             )
+            return self._append_conflict_note(base, excluded_conflicts or [])
 
         primary = selected[0]
         parts = [f"{primary['sentence']} [{primary['source_index']}]"]
@@ -217,16 +290,18 @@ class EnglishReplySynthesizer:
                 f"\n\n(Synthesized offline from {len(hits)} record(s), "
                 f"including {graph_count} discovered via the semantic relationship graph.)"
             )
-        return answer
+        return self._append_conflict_note(answer, excluded_conflicts or [])
 
     def _build_llm_context(self, hits: List[Dict[str, Any]]) -> str:
         lines: List[str] = []
         total_len = 0
         for idx, h in enumerate(hits, start=1):
+            source_idx = h.get("_source_index", idx)
+            trust = h.get("trust", "verified")
             text = _content_to_english(
                 h.get("content", ""), h.get("data", {}), h.get("collection", "records")
             )
-            line = f"[{idx}] ({h['collection']}): {text}"
+            line = f"[{source_idx}] ({h['collection']}, trust={trust}): {text}"
             if total_len + len(line) > MAX_TOTAL_LLM_CONTEXT_CHARS:
                 break
             lines.append(line)

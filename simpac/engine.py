@@ -2216,6 +2216,8 @@ class Simpac:
         scope: Optional[str] = None,
         top_k: int = 5,
         mode: Optional[ReplyMode] = None,
+        verified_only: bool = False,
+        prefer_verified_on_conflict: bool = True,
         semantics: Optional[bool] = None,
         fuzzy_recall: Optional[bool] = None,
         memory_decay: Optional[bool] = None,
@@ -2231,10 +2233,27 @@ class Simpac:
             memory_decay=memory_decay,
             auto_graph=auto_graph,
         )
+        if verified_only:
+            hits = [h for h in hits if h.trust == TrustLevel.VERIFIED.value]
+
         with self._config_lock:
             active_mode = mode or self.config.reply_mode
-        hit_dicts = [h.to_dict() for h in hits]
-        answer = self.synthesizer.synthesize(prompt, hit_dicts, mode=active_mode)
+
+        hit_dicts: List[Dict[str, Any]] = []
+        for h in hits:
+            hd = h.to_dict()
+            conflict_edges = self.storage.get_neighbors(
+                h.id, relation="possible_contradiction", limit=5
+            )
+            hd["conflicts"] = [e["id"] for e in conflict_edges]
+            hit_dicts.append(hd)
+
+        answer = self.synthesizer.synthesize(
+            prompt,
+            hit_dicts,
+            mode=active_mode,
+            prefer_verified_on_conflict=prefer_verified_on_conflict,
+        )
         confidence = float(hits[0].score) if hits else 0.0
         graph_links_used = sum(1 for h in hits if h.via_graph)
         return AskResponse(

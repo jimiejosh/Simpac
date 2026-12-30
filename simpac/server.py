@@ -115,6 +115,7 @@ class AskRequest(_StrictModel):
     collection: Optional[str] = Field(default=None, min_length=1, max_length=64)
     top_k: int = Field(default=5, ge=1, le=100)
     mode: Optional[ReplyMode] = None
+    verified_only: bool = False
     semantics: Optional[bool] = None
     fuzzy_recall: Optional[bool] = None
     memory_decay: Optional[bool] = None
@@ -207,7 +208,7 @@ def create_app(
     app = FastAPI(
         title="Simpac Database API",
         description="Hardened single-file AI-native database & causal memory ledger API.",
-        version="0.2.3",
+        version="0.2.4",
         docs_url="/docs" if enable_docs else None,
         redoc_url="/redoc" if enable_docs else None,
         openapi_url="/openapi.json" if enable_docs else None,
@@ -398,6 +399,7 @@ def create_app(
             collection=req.collection,
             top_k=req.top_k,
             mode=req.mode,
+            verified_only=req.verified_only,
             semantics=req.semantics,
             fuzzy_recall=req.fuzzy_recall,
             memory_decay=req.memory_decay,

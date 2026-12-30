@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "simpac"
-version = "0.2.3"
+version = "0.2.4"
 description = "Zero-dependency, single-file AI-native database and anti-poisoning causal memory ledger: SQL, JSON documents, content-synced FTS5, taint-aware rollback, optional local ONNX vectors, and stdio MCP."
 readme = "README.md"
 license = "MIT"

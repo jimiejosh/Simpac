@@ -34,8 +34,8 @@ Install in 2 seconds (`pip install simpac` or grab a zero-Python binary below), 
 
 ```text
 $ simpac shell demo.simpac
-Simpac v0.2.1: opening 'demo.simpac' (type HELP for commands, EXIT to quit)
-Embedding backend: stdlib_trigram | Session: sess_9eaeb1578ab6
+Simpac v0.2.4: opening 'demo.simpac' (type HELP for commands, EXIT to quit)
+Embedding backend: stdlib_trigram | Session: sess_92b476839bf7
 
 simpac> COMMIT Production API runs on port 8080.
 simpac> RECORD Production API runs on port 9090.
@@ -52,17 +52,21 @@ simpac> RECORD Production API runs on port 9090.
 }
 
 simpac> ASK how are you?
+
 No matching records were found in Simpac. Store relevant data first or broaden your search.
 
 simpac> ASK where does the productio api run?
+
 Production API runs on port 8080. [1]
+
+[Conflict warning: 1 unverified record contradicts this answer and was excluded: [2] "Production API runs on port 9090." (use RETRACT or `simpac review` to resolve).]
 ```
 
 Look at what just happened... **with zero API keys, zero LLM tokens, and zero external dependencies**:
 1. `COMMIT` stored a **verified** ground-truth fact.
 2. `RECORD` logged an agent write as **unverified** and immediately flagged the `8080` vs `9090` **value conflict at $0 LLM cost**.
 3. `ASK how are you?` **refused to hallucinate** because nothing in the database matched.
-4. `ASK where does the productio api run?` handled the typo (`productio`) offline and replied in plain English directly from your data.
+4. `ASK where does the productio api run?` handled the typo (`productio`) offline, **answered strictly from the verified record**, excluded the contradicting unverified claim from the primary answer with a transparent conflict warning, and kept all hits available in `reply.hits` (pass `verified_only=True` on `db.ask()` to filter hits strictly to verified records).
 
 ---
 
