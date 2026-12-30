@@ -1,0 +1,15 @@
+.git
+.venv
+__pycache__
+*.pyc
+.pytest_cache
+build
+dist
+*.egg-info
+*.simpac
+*.simpac-wal
+*.simpac-shm
+tests
+docs
+assets
+clients

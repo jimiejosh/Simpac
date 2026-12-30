@@ -17,6 +17,12 @@
   <a href="https://github.com/jimiejosh/Simpac/blob/main/SECURITY.md">Security Policy</a>
 </p>
 
+<p align="center">
+  <a href="https://mcpservers.org/servers/jimiejosh/simpac">
+    <img src="https://mcpservers.org/badge.svg" alt="Listed on mcpservers.org" />
+  </a>
+</p>
+
 ---
 
 ## See It in 15 Seconds
