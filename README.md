@@ -21,6 +21,9 @@
   <a href="https://mcpservers.org/servers/jimiejosh/simpac">
     <img src="https://mcpservers.org/badge.svg" alt="Listed on mcpservers.org" />
   </a>
+  <a href="https://glama.ai/mcp/servers/jimiejosh/Simpac">
+    <img src="https://glama.ai/mcp/servers/jimiejosh/Simpac/badges/score.svg" alt="jimiejosh/Simpac MCP server on Glama" />
+  </a>
 </p>
 
 ---
