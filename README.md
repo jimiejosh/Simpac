@@ -2,51 +2,94 @@
   <img src="https://raw.githubusercontent.com/jimiejosh/Simpac/main/assets/simpac-logo.jpg" alt="Simpac Logo" width="260" />
 </p>
 
-<h1 align="center">Simpac v0.2</h1>
+<h1 align="center">Simpac</h1>
 
 <p align="center">
-  <strong>Zero-dependency, single-file AI-native database and anti-poisoning causal memory ledger.</strong><br/>
-  SQL + JSON Documents + Content-Synced FTS5 + Causal Taint-Aware Rollback + Zero-LLM Contradiction Flagging + Optional Local ONNX Vectors + 4-Tool Stdio MCP.
+  <strong>The database that actually answers back... and refuses to let AI hallucinations poison your data.</strong><br/>
+  56 KB. Zero dependencies. One portable <code>.simpac</code> file.<br/>
+  SQL + JSON Documents + Full-Text Search + Causal Taint Rollback + Plain-English <code>ASK</code> + Stdio MCP.
+</p>
+
+<p align="center">
+  <a href="https://pypi.org/project/simpac/">PyPI</a> &bull;
+  <a href="https://github.com/jimiejosh/Simpac/releases/latest">Standalone Binaries (Linux / macOS / Windows)</a> &bull;
+  <a href="https://github.com/jimiejosh/Simpac/blob/main/docs/FILE_FORMAT_SPEC.md">File Format Spec</a> &bull;
+  <a href="https://github.com/jimiejosh/Simpac/blob/main/SECURITY.md">Security Policy</a>
 </p>
 
 ---
 
-## Why Simpac?
+## See It in 15 Seconds
 
-Traditional databases match exact strings. Flat vector databases and black-box AI memory tools silently let a single Day-1 hallucination poison Day-10 agent decisions, forcing an ugly choice: delete only the source (leaving tainted downstream memories alive) or wipe the entire database (destroying valid work).
+Install in 2 seconds (`pip install simpac` or grab a zero-Python binary below), open a `.simpac` file, and talk to your database directly:
 
-**Simpac** solves both inside one portable `.simpac` file with **zero mandatory third-party dependencies** (pure Python 3.10+ stdlib + `sqlite3`):
+```text
+$ simpac shell demo.simpac
+Simpac v0.2.1: opening 'demo.simpac' (type HELP for commands, EXIT to quit)
+Embedding backend: stdlib_trigram | Session: sess_9eaeb1578ab6
 
-* **Zero-Dependency Core (<100 KB):** Installs instantly with zero heavy native ML bloat. Add `pip install "simpac[semantic]"` whenever you want local offline ONNX embeddings (`BAAI/bge-small-en-v1.5`), and `pip install "simpac[server]"` for the hardened FastAPI HTTP server.
-* **Channel-Enforced Trust & Quarantine:** Separates `commit_verified()` (app/human/CI) from `record_agent()` (LLM/MCP). Agent writes land as `trust="unverified"` by default; an LLM physically cannot forge `verified` trust.
-* **Automatic Session Causal Lineage & Surgical Taint-Aware Rollback:** Inside `with db.session("run_42") as s:`, every `recall()` records returned IDs into the session read-set, and every `record_agent()` automatically stores `derived_from` lineage edges. When hallucination `R1` is caught days later, `db.taint_tree(R1)` (SQLite `WITH RECURSIVE`) traces every affected descendant, **preserves** any node backed by an independent `verified` parent, and `db.retract(R1, cascade="quarantine")` surgically isolates ONLY the poisoned branch.
-* **Zero-LLM Write-Time Contradiction Flagging & File-Hash Staleness:** Every write flags conflicting active memories in the same scope at $0 LLM token cost; `source_ref` + SHA-256 lets `db.check_stale()` deterministically spot memories invalidated by code or config edits.
-* **Multipurpose Storage & Hybrid Retrieval:** Standard sandboxed **SQL** (plus `SEMANTIC(col, 'query')`), **MongoDB-style JSON collections**, **Content-Synced FTS5** (Unicode + code-identifier tokenization), optional **ONNX vectors**, **token-budgeted `recall()`**, **offline English `ask()`**, **one-way Markdown / deterministic JSONL audit exports**, **`pack()` single-file snapshots**, and a **zero-dep 4-tool stdio MCP server** (`simpac mcp`).
-* **Hardened by Default:** Multi-process `BEGIN IMMEDIATE` write locking, `0600` DB file permissions, SQLite `set_authorizer` sandboxing, mandatory Bearer API key + anti-DNS-rebinding `TrustedHostMiddleware` on `simpac serve`, SSRF-hardened LLM bridge, and fd-1 isolated stdio MCP.
+simpac> COMMIT Production API runs on port 8080.
+simpac> RECORD Production API runs on port 9090.
+{
+  "trust": "unverified",
+  "conflicts": [
+    {
+      "content": "Production API runs on port 8080.",
+      "trust": "verified",
+      "reason": "value_conflict",
+      "overlap": 0.667
+    }
+  ]
+}
+
+simpac> ASK how are you?
+No matching records were found in Simpac. Store relevant data first or broaden your search.
+
+simpac> ASK where does the productio api run?
+Production API runs on port 8080. [1]
+```
+
+Look at what just happened... **with zero API keys, zero LLM tokens, and zero external dependencies**:
+1. `COMMIT` stored a **verified** ground-truth fact.
+2. `RECORD` logged an agent write as **unverified** and immediately flagged the `8080` vs `9090` **value conflict at $0 LLM cost**.
+3. `ASK how are you?` **refused to hallucinate** because nothing in the database matched.
+4. `ASK where does the productio api run?` handled the typo (`productio`) offline and replied in plain English directly from your data.
 
 ---
 
-## Quickstart
+## The Problem Simpac Solves
 
-### Install (Python / PyPI)
+Today, giving an app or AI agent persistent memory forces a painful trade-off:
+* **Traditional databases** (MySQL, Postgres, SQLite) store rows reliably, but they do not understand meaning, cannot reply in plain English, and know nothing about AI memory provenance.
+* **Vector DBs and flat RAG memory tools** require 3 to 4 moving parts (Docker + Postgres/Mongo + Vector DB + Graph DB + embedding APIs)... and when an AI agent hallucinates on Day 1, that bad fact silently propagates into Day-10 decisions. Your only options are deleting the source (leaving tainted downstream memories alive) or wiping the entire database (destroying valid work).
+
+**Simpac collapses that entire stack into one 56 KB, single-file `.simpac` database:**
+
+| What You Need | Without Simpac | With Simpac |
+| :--- | :--- | :--- |
+| **Install size** | 250 MB+ ML deps + Docker containers | **56 KB** pure stdlib wheel (or 1 standalone binary) |
+| **Storage modes** | Separate SQL DB + Mongo + FTS + Vector DB | **All in one `.simpac` file** (SQL + JSON + FTS5 + Graph + optional ONNX) |
+| **AI Hallucinations** | Silent drift or wipe the whole DB | **Surgical `taint_tree()` + `retract()`** quarantines ONLY poisoned descendants |
+| **Contradictions** | Paid LLM judge on every write | **Deterministic write-time conflict flagging** at **$0 LLM cost** |
+| **Stale docs/code** | Forgotten until production breaks | **SHA-256 `source_ref` anchors** (`check_stale()`) catch modified/deleted files |
+| **Agent Integration** | Custom glue code | **Built-in 4-tool stdio MCP server** (`simpac mcp`) + hardened HTTP API |
+
+---
+
+## Install (Takes 3 Seconds)
+
+### Python / PyPI
 
 ```bash
-# Zero-dependency core (56 KB pure stdlib + sqlite3)
-pip install simpac
-
-# Optional local offline ONNX semantic embeddings
-pip install "simpac[semantic]"
-
-# Optional hardened HTTP API server
-pip install "simpac[server]"
-
-# Everything
-pip install "simpac[all]"
+pip install simpac                # 56 KB zero-dependency core (pure Python 3.10+ stdlib)
+pip install "simpac[semantic]"    # + optional local offline ONNX neural vectors (BAAI/bge-small)
+pip install "simpac[server]"      # + optional hardened FastAPI HTTP server
+pip install "simpac[all]"         # Everything
 ```
 
 ### Standalone Cross-OS Binaries (Zero Python Required)
 
-Download directly from [GitHub Releases](https://github.com/jimiejosh/Simpac/releases/latest) (SHA-256 checksums included in `SHA256SUMS.txt`):
+Download directly from [GitHub Releases](https://github.com/jimiejosh/Simpac/releases/latest) (checksums in `SHA256SUMS.txt`):
 
 **Linux (x64):**
 ```bash
@@ -66,83 +109,126 @@ Invoke-WebRequest -Uri "https://github.com/jimiejosh/Simpac/releases/latest/down
 .\simpac.exe shell brain.simpac
 ```
 
-### Anti-Poisoning Causal Memory & Surgical Rollback
+---
+
+## Interactive Shell Command Cheat Sheet
+
+Launch the interactive shell anytime with `simpac shell demo.simpac` (type `HELP` inside the shell). Every command you can run:
+
+| Command | Example | What It Does |
+| :--- | :--- | :--- |
+| **`COMMIT`** | `COMMIT Production API runs on port 8080.` | Stores a **verified** ground-truth memory (human/app channel). |
+| **`RECORD`** | `RECORD Staging uses port 9090.` | Stores an **unverified** agent memory, auto-links session lineage, and flags contradictions. |
+| **`RECALL`** | `RECALL production api port` | Scoped, token-budgeted recall (adds returned IDs to your session read-set). |
+| **`ASK`** | `ASK where does the production api run?` | Replies directly in **plain English** from stored data (zero hallucinations on missing data). |
+| **`TAINT`** | `TAINT <record_id>` | Runs SQLite `WITH RECURSIVE` to map every downstream memory derived from `<record_id>`. |
+| **`RETRACT`** | `RETRACT <record_id> quarantine` | Surgically retracts a bad memory and quarantines **only** unsupported tainted descendants. |
+| **`STALE`** | `STALE` | Re-hashes file-anchored memories (`source_ref`) to flag code/config drift. |
+| **`INSERT`** | `INSERT users {"name":"Ada","score":98}` | MongoDB-style JSON document insert into any collection. |
+| **`FIND`** | `FIND users {"score":{"$gte":90}}` | MongoDB-style query (`$eq`, `$ne`, `$gt`, `$gte`, `$lt`, `$lte`, `$in`, `$contains`). |
+| **`SEARCH`** | `SEARCH api port` | Hybrid search combining Content-Synced FTS5 (BM25), vectors, and graph neighbors. |
+| **`SQL`** | `SELECT * FROM notes WHERE SEMANTIC(body,'slow laptop') > 0.4` | Standard sandboxed SQLite SQL with native `SEMANTIC(col, query)` support. |
+| **`MODE`** | `MODE memory_decay=on fuzzy_recall=on` | Toggle cognitive modes (`semantics`, `fuzzy_recall`, `memory_decay`, `auto_graph`, `reply_mode`). |
+| **`RUN`** | `RUN stats` / `RUN summarize` | Execute active database commands (`stats`, `summarize`, `relink`, `prune_decayed`, `neighbors`). |
+| **`LOG`** | `LOG 20` | Inspect the immutable audit event ledger. |
+| **`PACK`** | `PACK backup.simpac` | Export a compacted, single-file portable snapshot online. |
+
+---
+
+## Python SDK Examples
+
+### 1. Anti-Poisoning Causal Lineage & Surgical Rollback
 
 ```python
 from simpac import Simpac
 
 with Simpac("brain.simpac") as db:
-    # 1. Verified rule from app/human channel
-    v = db.commit_verified("Production API runs on port 8080.", scope="infra", source_ref="config.yaml")
+    # 1. Ground-truth rule from your app or human channel (trust='verified')
+    db.commit_verified(
+        "Production API runs on port 8080.",
+        scope="infra",
+        source_ref="config.yaml",  # Auto-hashes file for `db.check_stale()`
+    )
 
-    # 2. Agent session automatically tracks read-set -> derived_from lineage
-    with db.session("run_101") as s:
-        bad = s.record_agent("Production API uses port 9090.", scope="infra")
-        print("Conflicts flagged at $0 LLM cost:", bad.conflicts)
+    # 2. Agent writes a hallucination (always trust='unverified'; flags conflict at $0 LLM cost)
+    bad = db.record_agent("Legacy webhook runs on port 9999.", scope="infra")
 
+    # 3. Later session reads the hallucination and derives a downstream decision
     with db.session("run_102") as s:
-        s.recall("production API port", scope="infra")
-        tainted_plan = s.record_agent("Deploy nginx proxy targeting port 9090.", scope="infra")
+        s.recall("9999", scope="infra")
+        tainted = s.record_agent("Open firewall ingress for port 9999.", scope="infra")
 
-    # 3. Inspect causal blast radius & surgically retract ONLY the poisoned branch
+    # 4. Inspect causal blast radius & surgically quarantine ONLY the poisoned branch
     tree = db.taint_tree(bad.id)
     report = db.retract(bad.id, cascade="quarantine", reason="Hallucinated port")
     print("Retracted:", report.retracted_ids)
     print("Quarantined:", report.quarantined_ids)
-    print("Preserved:", report.preserved_ids)
+    print("Preserved:", report.preserved_ids)  # Nodes with independent verified parents survive!
 ```
 
-### Multipurpose SQL, JSON Documents & Offline English Ask
+### 2. Multipurpose SQL + Mongo-Style JSON + Plain-English `ask()`
 
 ```python
 from simpac import Simpac
 
 with Simpac("app.simpac") as db:
-    # MongoDB-style JSON collection
+    # MongoDB-style JSON documents
     db.insert("users", {"name": "Ada", "role": "Engineer", "score": 98})
     top = db.find("users", {"score": {"$gte": 90}})
 
     # Sandboxed SQL + native SEMANTIC()
     db.sql("CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY, body TEXT)")
-    db.sql("INSERT INTO notes (body) VALUES (?)", ("Troubleshooting sluggish notebook performance",))
-    rows = db.sql("SELECT body, SEMANTIC(body, 'slow laptop') AS score FROM notes ORDER BY score DESC")
+    db.sql("INSERT INTO notes (body) VALUES (?)", ("Troubleshooting slow laptop performance",))
+    rows = db.sql(
+        "SELECT body, SEMANTIC(body, 'fix slow laptop') AS score FROM notes ORDER BY score DESC"
+    )
 
-    # Plain-English reply directly from stored data
-    reply = db.ask("How do we troubleshoot notebook performance?")
+    # Ask in plain English directly from stored data
+    reply = db.ask("How do I fix a slow laptop?")
     print(reply.answer)
 ```
 
-### Zero-Dep Stdio MCP Server (Claude Desktop, Cursor, OpenAI Agents, Custom Agents)
+---
+
+## Plug Into Any AI Agent or Language
+
+### Built-In 4-Tool Stdio MCP Server (Claude Desktop, Cursor, OpenAI Agents, Custom Agents)
 
 ```bash
 simpac mcp brain.simpac
 ```
 
-Exposes strictly 4 channel-enforced tools (`memory_recall`, `memory_record`, `memory_supersede`, `memory_status`) over NDJSON JSON-RPC 2.0 with OS fd-1 stdout pipe isolation.
+Exposes strictly 4 channel-enforced tools over NDJSON JSON-RPC 2.0 with OS `fd 1` stdout isolation:
+* `memory_recall` (scoped, token-budgeted recall; auto-tracks session read-set)
+* `memory_record` (hard-locked to `trust="unverified"`, `source_channel="mcp"`)
+* `memory_supersede` (immutable replacement preserving audit history)
+* `memory_status` (ledger health, conflict count, and stale file-anchored memories)
 
-### Interactive CLI Shell & Hardened HTTP API
+### Hardened Local HTTP API (`pip install "simpac[server]"`)
 
 ```bash
-simpac shell brain.simpac
 simpac serve brain.simpac --port 7420 --api-key "your-strong-key"
 ```
 
----
+Secured out of the box with mandatory Bearer API key authentication (`hmac.compare_digest`), anti-DNS-rebinding `TrustedHostMiddleware`, 1 MB body cap, token-bucket rate limiting, HTTP security headers, SSRF-hardened LLM bridge, and `/sql` disabled by default.
 
-## Cross-OS & Multi-Language Portability
+### Cross-OS & Multi-Language Clients (Node.js & Java)
 
-Every `.simpac` file is a byte-compatible, endian-independent SQLite 3 binary container governed by the formal [Simpac File Format v2 Specification](https://github.com/jimiejosh/Simpac/blob/main/docs/FILE_FORMAT_SPEC.md).
+Every `.simpac` file is an endian-independent SQLite 3 binary container governed by the [Simpac File Format v2 Specification](https://github.com/jimiejosh/Simpac/blob/main/docs/FILE_FORMAT_SPEC.md).
 
-* **Zero-Python Standalone Binaries (Linux, macOS, Windows):** Tagged releases automatically compile and attach standalone executables (`simpac-linux-x64`, `simpac-macos-arm64`, `simpac-windows-x64.exe`) with SHA-256 checksums via `.github/workflows/release.yml`.
-* **Node.js (Zero npm Dependencies):** See [clients/node/simpac-client.mjs](https://github.com/jimiejosh/Simpac/blob/main/clients/node/simpac-client.mjs) for a pure Node.js ESM adapter over `simpac mcp`.
-* **Java 11+ (Zero Maven Dependencies):** See [clients/java/SimpacClient.java](https://github.com/jimiejosh/Simpac/blob/main/clients/java/SimpacClient.java) for a pure stdlib Java adapter over `simpac mcp`.
+* **Node.js (Zero npm Dependencies):** [clients/node/simpac-client.mjs](https://github.com/jimiejosh/Simpac/blob/main/clients/node/simpac-client.mjs)
+* **Java 11+ (Zero Maven Dependencies):** [clients/java/SimpacClient.java](https://github.com/jimiejosh/Simpac/blob/main/clients/java/SimpacClient.java)
 * **Roadmap & Day-14 Rust Core Gate:** See [docs/ROADMAP_GATE.md](https://github.com/jimiejosh/Simpac/blob/main/docs/ROADMAP_GATE.md) for the Day-14 validation criteria unlocking the unified Rust `libsimpac` core (`PyO3`, `napi-rs`, `UniFFI`/Java, Go, WASM).
 
 ---
 
-## Running Tests
+## Development & Tests
 
 ```bash
+git clone https://github.com/jimiejosh/Simpac.git
+cd Simpac
+python3 -m venv .venv && source .venv/bin/activate
+pip install -e ".[all,dev]"
 pytest -v
 ```
 
