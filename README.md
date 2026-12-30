@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/simpac-logo.jpg" alt="Simpac Logo" width="260" />
+  <img src="https://raw.githubusercontent.com/jimiejosh/Simpac/main/assets/simpac-logo.jpg" alt="Simpac Logo" width="260" />
 </p>
 
 <h1 align="center">Simpac v0.2</h1>
@@ -131,12 +131,12 @@ simpac serve brain.simpac --port 7420 --api-key "your-strong-key"
 
 ## Cross-OS & Multi-Language Portability
 
-Every `.simpac` file is a byte-compatible, endian-independent SQLite 3 binary container governed by the formal [Simpac File Format v2 Specification](docs/FILE_FORMAT_SPEC.md).
+Every `.simpac` file is a byte-compatible, endian-independent SQLite 3 binary container governed by the formal [Simpac File Format v2 Specification](https://github.com/jimiejosh/Simpac/blob/main/docs/FILE_FORMAT_SPEC.md).
 
 * **Zero-Python Standalone Binaries (Linux, macOS, Windows):** Tagged releases automatically compile and attach standalone executables (`simpac-linux-x64`, `simpac-macos-arm64`, `simpac-windows-x64.exe`) with SHA-256 checksums via `.github/workflows/release.yml`.
-* **Node.js (Zero npm Dependencies):** See [clients/node/simpac-client.mjs](clients/node/simpac-client.mjs) for a pure Node.js ESM adapter over `simpac mcp`.
-* **Java 11+ (Zero Maven Dependencies):** See [clients/java/SimpacClient.java](clients/java/SimpacClient.java) for a pure stdlib Java adapter over `simpac mcp`.
-* **Roadmap & Day-14 Rust Core Gate:** See [docs/ROADMAP_GATE.md](docs/ROADMAP_GATE.md) for the Day-14 validation criteria unlocking the unified Rust `libsimpac` core (`PyO3`, `napi-rs`, `UniFFI`/Java, Go, WASM).
+* **Node.js (Zero npm Dependencies):** See [clients/node/simpac-client.mjs](https://github.com/jimiejosh/Simpac/blob/main/clients/node/simpac-client.mjs) for a pure Node.js ESM adapter over `simpac mcp`.
+* **Java 11+ (Zero Maven Dependencies):** See [clients/java/SimpacClient.java](https://github.com/jimiejosh/Simpac/blob/main/clients/java/SimpacClient.java) for a pure stdlib Java adapter over `simpac mcp`.
+* **Roadmap & Day-14 Rust Core Gate:** See [docs/ROADMAP_GATE.md](https://github.com/jimiejosh/Simpac/blob/main/docs/ROADMAP_GATE.md) for the Day-14 validation criteria unlocking the unified Rust `libsimpac` core (`PyO3`, `napi-rs`, `UniFFI`/Java, Go, WASM).
 
 ---
 

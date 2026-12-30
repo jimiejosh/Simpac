@@ -224,7 +224,7 @@ def _run_shell_line(db: Simpac, line: str, session: Any = None) -> bool:
 
 
 def run_shell(db_path: str, config: SimpacConfig) -> None:
-    print(f"Simpac v0.2.0: opening '{db_path}' (type HELP for commands, EXIT to quit)")
+    print(f"Simpac v0.2.1: opening '{db_path}' (type HELP for commands, EXIT to quit)")
     with Simpac(db_path, config=config) as db, db.session() as sess:
         print(f"Embedding backend: {db.embedder.backend} | Session: {sess.session_id}")
         while True:

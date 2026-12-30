@@ -168,7 +168,7 @@ class SimpacMCPServer:
                 {
                     "protocolVersion": negotiated,
                     "capabilities": {"tools": {}},
-                    "serverInfo": {"name": "simpac", "version": "0.2.0"},
+                    "serverInfo": {"name": "simpac", "version": "0.2.1"},
                 },
             )
 
