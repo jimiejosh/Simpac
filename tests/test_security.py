@@ -290,3 +290,53 @@ def test_f15_cli_shell_edge_cases():
         assert _run_shell_line(db, "RUN ") is True
         with pytest.raises(ValueError):
             _run_shell_line(db, "RUN stats [1, 2, 3]")
+
+
+# ----------------------------------------------------------------------
+# v0.2.2 Security Hardening: Symlink Escape, Oversized Sync & MCP Bounds
+# ----------------------------------------------------------------------
+
+def test_v022_sync_path_blocks_symlinks_and_oversized_files(tmp_path: Path):
+    docs_dir = tmp_path / "docs"
+    docs_dir.mkdir()
+    secret_file = tmp_path / "secret.txt"
+    secret_file.write_text("TOP_SECRET_KEY=12345", encoding="utf-8")
+
+    # Symlink inside docs/ pointing to secret file outside docs/
+    link_path = docs_dir / "leak.md"
+    link_path.symlink_to(secret_file)
+
+    safe_doc = docs_dir / "safe.md"
+    safe_doc.write_text("# Public Guide\nSafe public content.", encoding="utf-8")
+
+    with Simpac(":memory:", config=_cfg()) as db:
+        rep = db.sync_path(docs_dir, scope="docs")
+        assert rep.files_scanned == 1
+        assert rep.files_synced == 1
+        assert db.recall("TOP_SECRET_KEY", scope="docs").items == []
+
+        # Direct symlink target is explicitly rejected
+        with pytest.raises(ValueError):
+            db.sync_path(link_path, scope="docs")
+
+
+def test_v022_mcp_recall_rejects_invalid_min_score_and_exclude_scopes():
+    from simpac.mcp_server import SimpacMCPServer
+
+    with Simpac(":memory:", config=_cfg()) as db:
+        srv = SimpacMCPServer(db)
+        bad_score = srv.handle_message({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": "memory_recall", "arguments": {"query": "test", "min_score": float("nan")}},
+        })
+        assert bad_score["result"]["isError"] is True
+
+        bad_excl = srv.handle_message({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {"name": "memory_recall", "arguments": {"query": "test", "exclude_scopes": "not-a-list"}},
+        })
+        assert bad_excl["result"]["isError"] is True

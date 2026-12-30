@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import sys
 import uuid
@@ -205,13 +206,22 @@ class SimpacMCPServer:
                 query = args.get("query")
                 if not isinstance(query, str) or not query.strip():
                     return self._tool_error(req_id, "'query' must be a non-empty string.")
+                min_score = float(args.get("min_score", 0.05))
+                if not math.isfinite(min_score) or not (0.0 <= min_score <= 1.0):
+                    return self._tool_error(req_id, "'min_score' must be a finite number in [0.0, 1.0].")
+                excl = args.get("exclude_scopes")
+                if excl is not None:
+                    if not isinstance(excl, list) or len(excl) > 32 or not all(isinstance(s, str) for s in excl):
+                        return self._tool_error(req_id, "'exclude_scopes' must be a list of up to 32 strings.")
+                budget = max(64, min(int(args.get("budget_tokens", 1200)), 32_000))
+                top_k = max(1, min(int(args.get("top_k", 8)), 100))
                 res = self.session.recall(
                     query,
                     scope=args.get("scope"),
-                    exclude_scopes=args.get("exclude_scopes"),
-                    budget_tokens=int(args.get("budget_tokens", 1200)),
-                    top_k=int(args.get("top_k", 8)),
-                    min_score=float(args.get("min_score", 0.05)),
+                    exclude_scopes=excl,
+                    budget_tokens=budget,
+                    top_k=top_k,
+                    min_score=min_score,
                     include_unverified=bool(args.get("include_unverified", True)),
                 )
                 return self._tool_ok(req_id, res.to_dict())

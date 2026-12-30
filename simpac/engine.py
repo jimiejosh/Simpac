@@ -56,6 +56,9 @@ MAX_EXTRACT_DEPTH = 16
 MAX_EXTRACT_CHARS = 32_768
 MAX_FUZZY_SCAN_RECORDS = 500
 MAX_SEMANTIC_SQL_CALLS = 250
+MAX_SYNC_FILE_BYTES = 5 * 1024 * 1024   # 5 MB per synced Markdown/text file
+MAX_SYNC_FILES = 500
+MAX_HASH_FILE_BYTES = 20 * 1024 * 1024  # 20 MB cap for SHA-256 staleness checks
 
 
 def validate_collection_name(name: str) -> str:
@@ -87,7 +90,9 @@ def validate_record_id(record_id: str) -> str:
 def _sha256_file(path: str | Path) -> Optional[str]:
     try:
         p = Path(path)
-        if not p.is_file():
+        if p.is_symlink() or not p.is_file():
+            return None
+        if p.stat().st_size > MAX_HASH_FILE_BYTES:
             return None
         h = hashlib.sha256()
         with p.open("rb") as fh:
@@ -1346,7 +1351,10 @@ class Simpac:
     ) -> SyncReport:
         """Idempotently ingest or update a file or directory of Markdown/text files with SHA-256 deduplication."""
         validate_scope_name(scope)
-        target = Path(path).expanduser().resolve()
+        target = Path(path).expanduser()
+        if target.is_symlink():
+            raise ValueError(f"Refusing to sync symlink path: {target}")
+        target = target.resolve()
         if not target.exists():
             raise FileNotFoundError(f"Path does not exist: {target}")
 
@@ -1356,12 +1364,25 @@ class Simpac:
         if target.is_file():
             files = [target]
         else:
-            for root_dir, dirnames, filenames in os.walk(target):
-                dirnames[:] = sorted(d for d in dirnames if d not in skip_dirs and not d.startswith("."))
+            for root_dir, dirnames, filenames in os.walk(target, followlinks=False):
+                dirnames[:] = sorted(
+                    d for d in dirnames
+                    if d not in skip_dirs and not d.startswith(".") and not (Path(root_dir) / d).is_symlink()
+                )
                 for fname in sorted(filenames):
                     fp = Path(root_dir) / fname
-                    if fp.suffix.lower() in ext_set:
-                        files.append(fp)
+                    if fp.is_symlink() or fp.suffix.lower() not in ext_set:
+                        continue
+                    try:
+                        if fp.stat().st_size > MAX_SYNC_FILE_BYTES:
+                            continue
+                    except OSError:
+                        continue
+                    files.append(fp)
+                    if len(files) >= MAX_SYNC_FILES:
+                        break
+                if len(files) >= MAX_SYNC_FILES:
+                    break
 
         existing_anchored = self.storage.list_records(
             scope=scope,
